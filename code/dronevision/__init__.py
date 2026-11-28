@@ -2,14 +2,13 @@
 dronevision
 ===========
 
-Part 3 "first solution" for the monocular gate-perception pipeline
-(CSE 60535, Fall 2026 semester project).
-
-This package implements the classical, no-training-required portion of the
-Part 1 architecture:
+Monocular gate-perception pipeline for the CSE 60535 Fall 2026 semester
+project (Parts 3–4).
 
     preprocessing  -> HSV color segmentation + morphology
     detector       -> contour / hierarchy shape filter -> inner-gate corners
+                      (+ outer-frame fallback for point-blank / border gates)
+    corner_cnn     -> learned corner refinement (Part 4)
     raceline       -> cyan look-ahead direction
     pose           -> PnP on the 1.5 m inner square -> gate pose in camera frame
     visualize      -> overlays and report figures

@@ -1,61 +1,82 @@
-# Part 3 code - classical gate perception pipeline
-
-Training-free first solution for the monocular gate detector:
+# Part 3–4 code — monocular gate perception
 
 ```
 preprocessing  ->  HSV color segmentation + morphology      (dronevision/preprocessing.py)
-detector       ->  contour/hierarchy shape filter -> corners (dronevision/detector.py)
+detector       ->  contour/hierarchy + outer-frame fallback (dronevision/detector.py)
+corner_cnn     ->  learned corner refinement (Part 4)       (dronevision/corner_cnn.py)
 raceline       ->  cyan look-ahead direction                 (dronevision/raceline.py)
 pose           ->  PnP on the 1.5 m inner square             (dronevision/pose.py)
 visualize      ->  overlays + report figures                 (dronevision/visualize.py)
-run_part3.py   ->  command-line entry point
+run_part3.py   ->  classical-only offline demo
+run_part4.py   ->  classical vs CNN offline demo (Adam entry)
 ```
 
 ## Install
 
 ```bash
 cd code
-python -m venv .venv && source .venv/bin/activate   # optional
+python -m venv .venv && source .venv/bin/activate   # optional but recommended
 pip install -r requirements.txt
 ```
 
-Needs Python 3.10+.
+Needs Python 3.10+. PyTorch CPU wheels are fine for the demo.
 
-## Run on the sample file
+## Part 4 — zero-edit demo (for Adam)
 
-A sample run is included in this repo at `../sample-data/run_20260731_004531.zip`
-(the same run analyzed in Appendix A). `run_part3.py` accepts either the `.zip`
-directly or an already-extracted run directory.
+A sample validation run ships at `../sample-data/run_20260731_004531.zip`.
+From `code/`:
 
 ```bash
-cd code
+python run_part4.py
+```
+
+Defaults: that sample zip, writes under `out/`. Optional flags:
+
+```bash
+python run_part4.py --show                  # OpenCV window
+python run_part4.py --outdir out --gallery 8
+```
+
+If `weights/corner_cnn.pt` is missing, the script exports pseudo-labels and
+trains a quick model automatically (or downloads from `CORNER_CNN_DRIVE_URL`
+when that Google Drive link is configured — see the root README).
+
+### Outputs (`out/`)
+
+| File | Contents |
+|------|----------|
+| `part4_results.csv` | per-frame classical + CNN PnP metrics |
+| `fig_classical_vs_cnn.jpg` | side-by-side overlay on a representative frame |
+| `fig_part4_gallery.jpg` | comparison gallery across the run |
+
+## Retrain / evaluate manually
+
+```bash
+python scripts/export_corner_labels.py --input ../sample-data/run_20260731_004531.zip --out data/labels.csv
+python scripts/train_corner_cnn.py --input ../sample-data/run_20260731_004531.zip --labels data/labels.csv --outdir weights --epochs 25
+python scripts/eval_part4.py --input ../sample-data/run_20260731_004531.zip --labels data/labels.csv --weights weights/corner_cnn.pt
+```
+
+## Part 3 — classical only
+
+```bash
 python run_part3.py --input ../sample-data/run_20260731_004531.zip --outdir out
 ```
 
-Add `--save-frames` to also dump every annotated frame to `out/annotated/`.
-
-## Outputs (written to `--outdir`, default `out/`)
-
-| File                    | Contents                                                        |
-| ----------------------- | --------------------------------------------------------------- |
-| `results.csv`           | per-frame detections + PnP range/bearing/elevation/reproj error |
-| `fig_pipeline.jpg`      | stage-by-stage panel (input -> mask -> contours -> corners+PnP) |
-| `fig_detections.jpg`    | detection gallery sampled across the run                        |
-| `fig_range_vs_time.png` | PnP range to the selected gate vs time, per attempt             |
-
-The script also prints a summary (detection rate, median reprojection error,
-PnP range span). No model weights are used or produced.
-
-## Use as a library
+## Use as a library (Part 5-ready: single BGR frame)
 
 ```python
 from dronevision import load_run, detect_gates, estimate_gate_pose, CameraModel
+from dronevision.corner_cnn import load_corner_cnn, predict_corners
 
 run = load_run("../sample-data/run_20260731_004531.zip")
 cam = CameraModel()
+model, device = load_corner_cnn("weights/corner_cnn.pt")
 row = run.frames.iloc[100]
-dets, mask = detect_gates(run.read_frame(row))
+bgr = run.read_frame(row)
+dets, mask = detect_gates(bgr)
 if dets:
-    pose = estimate_gate_pose(dets[0].corners, cam)
+    cnn_corners = predict_corners(model, bgr, dets[0].corners, device=device)
+    pose = estimate_gate_pose(cnn_corners, cam)
     print(pose.range_m, pose.bearing_rad)
 ```
