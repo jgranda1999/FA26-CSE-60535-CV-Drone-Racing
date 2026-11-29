@@ -446,7 +446,8 @@ Claude (Anthropic) helped implement and document this part. **My contributions:*
 1. **Classical HSV + shape gate detector** ([`code/dronevision/detector.py`](code/dronevision/detector.py)) — Part 3 pipeline: orange-red dual-band HSV mask, morphology, `RETR_CCOMP` contours, inner-square `minAreaRect` corners, raceline cue, PnP (`IPPE_SQUARE`).
 2. **Outer-frame fallback (small improvement)** — when the inner hole is missing or the hole quad clips the image border (point-blank / edge overflow), approximate the 1.5 m inner square by scaling the 2.7 m outer red-frame quad toward its centre (`INNER_FROM_OUTER_SCALE = 1.5/2.7`).
 3. **Learned corner CNN** ([`code/dronevision/corner_cnn.py`](code/dronevision/corner_cnn.py)) — tiny PyTorch regressor (4 conv blocks + FC) that predicts 8 normalized corner coordinates inside a 128×128 crop around the classical detection; mapped back to image pixels for PnP.
-4. **Pseudo-label supervision** — classical corners on the sample run are the training targets; attempts 0–2 = train, attempt 3 = validation holdout within [`sample-data/run_20260731_004531.zip`](sample-data/run_20260731_004531.zip).
+4. **Multi-run dataset + frozen split** — profiled the full recordings archive (**250** run folders; 231 usable after exclusion) into [`data/runs_manifest.csv`](data/runs_manifest.csv); seeded 60/20/20 split by era × depth → [`data/splits/`](data/splits/) (**138 / 47 / 46**). Test IDs stay untouched until Part 5.
+5. **Pseudo-label supervision** — classical corners on **train runs** supervise the CNN; metrics are reported on **held-out val runs** (not frames from the same flight). Adam’s demo still uses the single shipped sample zip.
 
 ## P4.2 Justification *(3 points)*
 
@@ -454,22 +455,28 @@ Claude (Anthropic) helped implement and document this part. **My contributions:*
 
 **Why add a learned corner CNN.** Part 3's residual failures are geometric: point-blank overflow, border-clipped holes, and text/checker nibbling on the inner edge. A small CNN can refine corners under appearance variation (blur, JPEG, partial frames) that hard thresholds do not encode. Predicting corners inside a classical crop keeps the model tiny and keeps failure modes interpretable (no detection ⇒ no crop ⇒ no CNN call). Comparing classical vs CNN on the same frames is the graduate research challenge for this deliverable: does a learned refiner improve geometric consistency (PnP reprojection) over the hand-crafted corners?
 
-**Why pseudo-labels and an attempt-based split.** Full corner annotation of 150 runs is still outstanding from Part 2. Training against classical corners lets the Part 4 pipeline run end-to-end now; the report treats classical corners as *pseudo-ground-truth* and reports CNN–classic agreement plus PnP reprojection for both. Splitting by attempt (not random frames) reduces near-duplicate leakage between train and val.
+**Why multi-run val (not one zip).** Validating only inside one flight mostly tests near-duplicate frames. Holding out **whole runs** checks that the CNN generalizes across trajectories, eras, and crash patterns — closer to what a “validation subset” means in Part 2. The shipped sample remains Adam’s zero-edit demo; multi-run numbers are the generalization evidence.
+
+**Why pseudo-labels.** Full hand corner annotation is still outstanding. Classical corners let the pipeline run end-to-end now; scores are relative to that teacher until Part 2 annotations exist.
 
 **Why defer memory / EKF / live control.** The syllabus Part 4 asks for a fully-working solution on **known** data with a runnable demo. Adam did not require a live race demo for this custom project. Live sim I/O and closed-loop flight are the Part 5 ambition; memory/EKF remain the research follow-ons for off-screen gates.
 
 ## P4.3 Performance on train / validation *(2 points)*
 
-Metrics from [`code/run_part4.py`](code/run_part4.py) / [`code/scripts/eval_part4.py`](code/scripts/eval_part4.py) on the shipped sample (validation stand-in). Corner error is mean per-corner L2 (px) vs classical pseudo-labels. PnP reprojection is the mean corner residual after `solvePnP`. Labeled train/val rows are frames where the classical detector (with outer fallback) fired; detection rates below are over **all** frames in the run, stratified by active gate.
+### Multi-run (primary)
 
-**Full-run detection (classical + outer fallback):** 73.7% of 916 frames; **98.9%** while gate 0 is active (556 frames; was 89.9% in Part 3 without the fallback); **34.7%** while gate 1 is active (360 frames — mostly the off-screen crash phase). Outer-fallback contributed **81** detections.
+Archive: Drive recordings zip → 250 runs → 231 usable. Split seed `60535`. CNN trained on a stratified subsample of train-run pseudo-labels (**10,689** frames / **138** runs) and evaluated on held-out val-run labels (**4,700** frames / **47** runs). Metrics from [`code/scripts/eval_multi_run.py`](code/scripts/eval_multi_run.py).
 
-| Split | Labeled frames | Classic median reproj (px) | CNN median reproj (px) | CNN vs classic median L2 (px) |
-|-------|----------------|----------------------------|------------------------|-------------------------------|
-| train (attempts 0–2) | 519 | 0.34 | 0.40 | 0.77 |
-| val (attempt 3) | 156 | 0.34 | 0.35 | 0.83 |
+| Split | Runs | Labeled frames (eval) | Classic median reproj (px) | CNN median reproj (px) | CNN vs classic median L2 (px) |
+|-------|------|-----------------------|----------------------------|------------------------|-------------------------------|
+| train | 138 | 10,689 | 0.31 | 0.29 | 0.94 |
+| val (held-out runs) | 47 | 4,700 | 0.30 | **0.23** | 0.69 |
 
-Mean PnP reprojection on val: classical 1.98 px, CNN 1.87 px. Mean CNN–classic corner L2 on val: 1.80 px.
+Val mean PnP reprojection: classical 0.38 px, CNN 0.37 px. Outer-fallback remains important in the full label export (~20% of detections).
+
+### Single-sample demo (Adam)
+
+On [`sample-data/run_20260731_004531.zip`](sample-data/) (also in the val split): overall detection **73.7%**; gate-0 detection **98.9%** with outer fallback (was 89.9% in Part 3). Figures below are from `run_part4.py` on that sample.
 
 ![Classical vs CNN](figures/part4_classical_vs_cnn.jpg)
 
@@ -477,11 +484,11 @@ Mean PnP reprojection on val: classical 1.98 px, CNN 1.87 px. Mean CNN–classic
 
 ## P4.4 Commentary *(4 points)* and ideas for improvement *(2 points)*
 
-**Commentary.** Sub-pixel median PnP reprojection for both methods on train and val shows that the four corners remain consistent with a planar 1.5 m square. The CNN stays within ~0.8 px (median) of its classical teacher on the held-out attempt — expected when it is trained on classical pseudo-labels: it is learning to reproduce (and lightly smooth) the teacher, not an independent human annotation. Val mean reprojection is slightly *better* for the CNN (1.87 vs 1.98 px), while median is essentially tied, so the network is not adding large geometric noise.
+**Commentary.** On **47 held-out validation runs**, the CNN’s median PnP reprojection (**0.23 px**) is slightly better than classical (**0.30 px**), with median corner disagreement ~0.7 px. That is the right sign for a refiner: it tracks the teacher closely while improving geometric consistency a little, without collapsing when the flight / era changes. Training and validating only inside one run would have overstated generalization; the multi-run split is the meaningful Part 4 result.
 
-The outer-frame fallback is the clearest win on known data: gate-0 detection rose from **89.9% → 98.9%** by recovering point-blank / border frames that Part 3 dropped. Gate-1 detection remains ~35% because that phase is dominated by off-screen gates after the turn — neither classical nor CNN can invent a gate that is not in the image; that gap still needs course memory (Part 1 research question) and is deferred past Part 4.
+The outer-frame fallback remains the clearest detection win on the demo sample (gate-0 **89.9% → 98.9%**). Off-screen gates after a pass still dominate missed detections — neither classical nor CNN invents a gate outside the image; course memory is still the right Part 5 research follow-on.
 
-Train vs val corner agreement is similar (0.77 vs 0.83 px median), so there is no strong overfitting signal on this single-run split. The main caveat is that all scores are relative to classical pseudo-labels, not hand-annotated corners; true generalization will be re-measured once Part 2 annotations exist and again on sequestered data in Part 5.
+Caveat: scores use classical pseudo-labels, not hand corners. Part 5 should re-score on the frozen test split (`data/splits/test.txt`, 46 runs) and, when available, true annotations.
 
 **Ideas for improvement.**
 
@@ -515,9 +522,11 @@ Weights are **not** pushed to GitHub. Host them on Google Drive, grant Adam acce
 
 ## P4.7 Part 5 next steps
 
-- Evaluate the same stack on the frozen unknown / sequestered test split.
+- Evaluate the same stack on the frozen test split in [`data/splits/test.txt`](data/splits/test.txt) (46 runs; do not train on these).
 - Wire `detect_gates` / `predict_corners` / `estimate_gate_pose` to live camera + IMU streams for a real-time sim demo.
 - Revisit course memory + EKF once live perception is stable.
+
+**Recordings archive (local / Drive, not in git):** https://drive.google.com/file/d/1ss_sqojR-ypow5OLYwiiSn95LnikLdZm/view?usp=sharing
 
 ## P4.8 Use of generative AI (Part 4)
 

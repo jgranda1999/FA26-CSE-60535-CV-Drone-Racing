@@ -49,7 +49,27 @@ when that Google Drive link is configured — see the root README).
 | `fig_classical_vs_cnn.jpg` | side-by-side overlay on a representative frame |
 | `fig_part4_gallery.jpg` | comparison gallery across the run |
 
-## Retrain / evaluate manually
+## Multi-run dataset (manifest → split → train → eval)
+
+Place the recordings archive locally (not committed; ~21 GB), then from the **repo root**:
+
+```bash
+# 1) Profile + frozen split (seed 60535)
+python code/scripts/build_runs_manifest.py --input data/raw/runs_150.zip --out data/runs_manifest.csv
+python code/scripts/make_splits.py --manifest data/runs_manifest.csv --outdir data/splits
+
+# 2) Extract train+val only (never extract test until Part 5)
+python code/scripts/extract_split_runs.py --zip data/raw/runs_150.zip --outdir data/recordings --splits train,val
+
+# 3) Pseudo-labels + CNN
+python code/scripts/export_multi_run_labels.py --recordings data/recordings --out data/labels_multi.csv --train-stride 4
+python code/scripts/train_corner_cnn.py --recordings data/recordings --labels data/labels_multi_train.csv --outdir code/weights --epochs 12
+python code/scripts/eval_multi_run.py --recordings data/recordings --labels data/labels_multi_train.csv --weights code/weights/corner_cnn.pt
+```
+
+Committed artifacts: `data/runs_manifest.csv`, `data/splits/`, `data/labels_multi_train.csv`.
+
+## Single-run retrain (legacy / quick)
 
 ```bash
 python scripts/export_corner_labels.py --input ../sample-data/run_20260731_004531.zip --out data/labels.csv

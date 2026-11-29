@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train the Part 4 corner CNN on classical pseudo-labels."""
+"""Train the Part 4 corner CNN on classical pseudo-labels (single- or multi-run)."""
 
 from __future__ import annotations
 
@@ -27,20 +27,36 @@ from dronevision.preprocessing import load_run
 
 
 class CornerDataset(Dataset):
-    def __init__(self, run, df: pd.DataFrame, augment: bool = False):
-        self.run = run
+    """Supports a single loaded Run or a recordings/ tree keyed by run_id."""
+
+    def __init__(self, df: pd.DataFrame, run=None, recordings_root: str | None = None,
+                 augment: bool = False):
         self.df = df.reset_index(drop=True)
+        self.run = run
+        self.recordings_root = recordings_root
         self.augment = augment
-        # Index frames by frame_id for fast lookup.
-        self._by_id = {int(r.frame_id): r for _, r in run.frames.iterrows()}
+        self._by_id_single = None
+        if run is not None:
+            self._by_id_single = {int(r.frame_id): r for _, r in run.frames.iterrows()}
 
     def __len__(self) -> int:
         return len(self.df)
 
+    def _read_bgr(self, row) -> np.ndarray:
+        if self.run is not None:
+            fr = self._by_id_single[int(row["frame_id"])]
+            return self.run.read_frame(fr)
+        # Fast path: read JPEG directly (no CSV parse / Run cache).
+        path = os.path.join(self.recordings_root, str(row["run_id"]), "frames", str(row["file"]))
+        bgr = cv2.imread(path, cv2.IMREAD_COLOR)
+        if bgr is None:
+            raise FileNotFoundError(path)
+        return bgr
+
     def __getitem__(self, idx: int):
         row = self.df.iloc[idx]
-        fr = self._by_id[int(row["frame_id"])]
-        bgr = self.run.read_frame(fr)
+        bgr = self._read_bgr(row)
+
         h, w = bgr.shape[:2]
         corners = np.array(
             [[row.x0, row.y0], [row.x1, row.y1], [row.x2, row.y2], [row.x3, row.y3]],
@@ -50,7 +66,6 @@ class CornerDataset(Dataset):
         pad = 0.25
         if self.augment:
             pad = float(np.random.uniform(0.15, 0.40))
-            # Small corner jitter before cropping (still within classical noise).
             corners = corners + np.random.normal(0, 1.5, corners.shape).astype(np.float32)
 
         x0, y0, x1, y1 = corners_bbox(corners, pad=pad, img_w=w, img_h=h)
@@ -65,8 +80,8 @@ class CornerDataset(Dataset):
 
         crop_r = cv2.resize(crop, (CROP_SIZE, CROP_SIZE), interpolation=cv2.INTER_LINEAR)
         meta = CropMeta(x0=x0, y0=y0, x1=x1, y1=y1)
-        target = meta.to_norm(corners).reshape(-1)  # (8,)
-        x = crop_to_tensor(crop_r).squeeze(0)       # 3xHxW
+        target = meta.to_norm(corners).reshape(-1)
+        x = crop_to_tensor(crop_r).squeeze(0)
         y = torch.from_numpy(target.astype(np.float32))
         return x, y
 
@@ -90,7 +105,8 @@ def run_epoch(model, loader, opt, loss_fn, device, train: bool) -> float:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--input", required=True, help="run .zip or directory")
+    ap.add_argument("--input", default="", help="optional single-run .zip/dir (legacy)")
+    ap.add_argument("--recordings", default="", help="multi-run recordings/ root")
     ap.add_argument("--labels", default="data/labels.csv")
     ap.add_argument("--outdir", default="weights")
     ap.add_argument("--epochs", type=int, default=25)
@@ -103,19 +119,28 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"device: {device}")
 
-    run = load_run(args.input)
     labels = pd.read_csv(args.labels)
     train_df = labels[labels["split"] == "train"]
     val_df = labels[labels["split"] == "val"]
     print(f"train={len(train_df)}  val={len(val_df)}")
 
+    multi = "run_id" in labels.columns and bool(args.recordings)
+    if multi:
+        print(f"multi-run mode from {args.recordings}")
+        train_ds = CornerDataset(train_df, recordings_root=args.recordings, augment=True)
+        val_ds = CornerDataset(val_df, recordings_root=args.recordings, augment=False)
+    else:
+        if not args.input:
+            raise SystemExit("Provide --input for single-run or --recordings for multi-run")
+        run = load_run(args.input)
+        train_ds = CornerDataset(train_df, run=run, augment=True)
+        val_ds = CornerDataset(val_df, run=run, augment=False)
+
     train_loader = DataLoader(
-        CornerDataset(run, train_df, augment=True),
-        batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers,
+        train_ds, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers,
     )
     val_loader = DataLoader(
-        CornerDataset(run, val_df, augment=False),
-        batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers,
+        val_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers,
     )
 
     model = CornerCNN().to(device)

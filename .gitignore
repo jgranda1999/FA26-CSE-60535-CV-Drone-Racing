@@ -1,0 +1,11 @@
+# Large local datasets (Drive download + extracted runs)
+data/raw/
+data/recordings/
+
+# Python / local outputs
+code/.venv/
+code/out/
+code/weights/
+**/__pycache__/
+*.pyc
+.venv/
