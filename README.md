@@ -441,7 +441,7 @@ Claude (Anthropic) helped implement and document this part. **My contributions:*
 
 > **Status.** Part 4 delivers a fully-working **offline** perception stack on known/validation data: the Part 3 classical detector (with a point-blank / border outer-frame fallback), a learned corner CNN that refines the four inner corners, PnP pose for both, train/val metrics, and a zero-edit demo for Adam. Course memory, EKF fusion, and live closed-loop control are **not** required for this custom project's Part 4 (confirmed with the instructor); they are Part 5 / follow-on work. The CNN is a **required** deliverable (no longer a stretch goal).
 
-## P4.1 Methods applied *(1 point)*
+## P4.1 Methods applied
 
 1. **Classical HSV + shape gate detector** ([`code/dronevision/detector.py`](code/dronevision/detector.py)) — Part 3 pipeline: orange-red dual-band HSV mask, morphology, `RETR_CCOMP` contours, inner-square `minAreaRect` corners, raceline cue, PnP (`IPPE_SQUARE`).
 2. **Outer-frame fallback (small improvement)** — when the inner hole is missing or the hole quad clips the image border (point-blank / edge overflow), approximate the 1.5 m inner square by scaling the 2.7 m outer red-frame quad toward its centre (`INNER_FROM_OUTER_SCALE = 1.5/2.7`).
@@ -449,7 +449,7 @@ Claude (Anthropic) helped implement and document this part. **My contributions:*
 4. **Multi-run dataset + frozen split** — profiled the full recordings archive (**250** run folders; 231 usable after exclusion) into [`data/runs_manifest.csv`](data/runs_manifest.csv); seeded 60/20/20 split by era × depth → [`data/splits/`](data/splits/) (**138 / 47 / 46**). Test IDs stay untouched until Part 5.
 5. **Pseudo-label supervision** — classical corners on **train runs** supervise the CNN; metrics are reported on **held-out val runs** (not frames from the same flight). Adam’s demo still uses the single shipped sample zip.
 
-## P4.2 Justification *(3 points)*
+## P4.2 Justification
 
 **Why keep the classical detector.** Appendix A and Part 3 established that hue is the strongest cue in this hangar scene. Color + topology remains the cheapest, training-free way to propose a gate ROI and a next-gate ranking when several gates are visible. It also supplies the only available corner targets until hand annotations exist.
 
@@ -461,7 +461,7 @@ Claude (Anthropic) helped implement and document this part. **My contributions:*
 
 **Why defer memory / EKF / live control.** The syllabus Part 4 asks for a fully-working solution on **known** data with a runnable demo. Adam did not require a live race demo for this custom project. Live sim I/O and closed-loop flight are the Part 5 ambition; memory/EKF remain the research follow-ons for off-screen gates.
 
-## P4.3 Performance on train / validation *(2 points)*
+## P4.3 Performance on train / validation
 
 ### Multi-run (primary)
 
@@ -482,7 +482,7 @@ On [`sample-data/run_20260731_004531.zip`](sample-data/) (also in the val split)
 
 ![Part 4 gallery](figures/part4_gallery.jpg)
 
-## P4.4 Commentary *(4 points)* and ideas for improvement *(2 points)*
+## P4.4 Commentary and ideas for improvement 
 
 **Commentary.** On **47 held-out validation runs**, the CNN’s median PnP reprojection (**0.23 px**) is slightly better than classical (**0.30 px**), with median corner disagreement ~0.7 px. That is the right sign for a refiner: it tracks the teacher closely while improving geometric consistency a little, without collapsing when the flight / era changes. Training and validating only inside one run would have overstated generalization; the multi-run split is the meaningful Part 4 result.
 
@@ -500,7 +500,7 @@ Caveat: scores use classical pseudo-labels, not hand corners. Part 5 should re-s
 
 **Improvement implemented prior to final testing:** the outer-frame fallback (§P4.1), which targets the Part 3 point-blank / edge-gate limitation.
 
-## P4.5 Runnable code + sample *(8 points)*
+## P4.5 Runnable code + sample
 
 From the repo root:
 
@@ -530,4 +530,4 @@ Weights are **not** pushed to GitHub. Host them on Google Drive, grant Adam acce
 
 ## P4.8 Use of generative AI (Part 4)
 
-Cursor / Claude helped implement the corner CNN, training scripts, outer-frame fallback, `run_part4.py`, and this report section. **My contributions:** decided that the CNN is required (not stretch), locked Part 4 to offline known-data evaluation, deferred live closed-loop to Part 5 after confirming with the instructor, chose pseudo-labels + attempt-based split, and selected the outer-frame fallback as the one small improvement. I review the metrics and figures before submission.
+Cursor / Claude helped implement the corner CNN, training scripts, outer-frame fallback, `run_part4.py`, and this report section. **My contributions:** decided that the CNN is required, locked Part 4 to offline known-data evaluation, deferred live closed-loop to Part 5 after confirming with the instructor, chose pseudo-labels + attempt-based split, and selected the outer-frame fallback as the one small improvement. I review the metrics and figures before submission.
