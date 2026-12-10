@@ -516,7 +516,7 @@ No path edits required: the default `--input` is [`sample-data/run_20260731_0045
 
 Weights are **not** pushed to GitHub. Host them on Google Drive, grant Adam access, and keep the link here ([EyePreserve](https://github.com/CVRL/EyePreserve) pattern):
 
-- **Corner CNN weights:** *(add Google Drive link after upload)*
+- **Corner CNN weights:** [Google Drive folder](https://drive.google.com/drive/folders/1YHtUqGxxiB3uvblG4h_oOPKKnPfqMUEw?usp=sharing) (`corner_cnn.pt`; retrained from the committed recipe in Part 5, see P5.2)
 - Env override: `CORNER_CNN_DRIVE_URL=... python run_part4.py`
 - If weights are absent and no URL is set, `run_part4.py` auto-trains a quick model on the sample so the demo still runs with zero edits.
 
@@ -697,8 +697,8 @@ python code/scripts/memory_eval.py --split test # ablation (run once)
 ## P5.8 Model weights
 
 Not pushed to GitHub (EyePreserve pattern):
-- **Corner CNN (Part 4 recipe, retrained):** *(add Google Drive link after upload)*
-- **Heatmap corner head + τ (Part 5):** *(add Google Drive link after upload)*
+- **Corner CNN (Part 4 recipe, retrained):** [Google Drive folder](https://drive.google.com/drive/folders/1YHtUqGxxiB3uvblG4h_oOPKKnPfqMUEw?usp=sharing) (`corner_cnn.pt` → `code/weights/`)
+- **Heatmap corner head + τ (Part 5):** [Google Drive folder](https://drive.google.com/drive/folders/1YHtUqGxxiB3uvblG4h_oOPKKnPfqMUEw?usp=sharing) (`corner_heatmap.pt` → `code/weights/`)
 
 ## P5.9 Use of generative AI (Part 5)
 
