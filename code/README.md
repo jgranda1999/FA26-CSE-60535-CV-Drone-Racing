@@ -96,6 +96,8 @@ python code/scripts/eval_gt.py                                  # metrics vs han
 python code/scripts/part5_figures.py
 ```
 
+Course memory + EKF (P5.5): `dronevision/memory.py`, `dronevision/gate_ekf.py`, scripts `memory_build_dataset.py`, `memory_embed.py`, `memory_tune.py`, `memory_eval.py`.
+
 New module: `dronevision/corner_heatmap.py` (U-Net heatmaps, soft-argmax corners, sigma confidence, gate).
 
 ## Use as a library (Part 5-ready: single BGR frame)

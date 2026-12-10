@@ -1,0 +1,5 @@
+{
+ "q_bearing": 100.0,
+ "recall_inflate": 1.0,
+ "det_sigma_b_inner": 2.0
+}

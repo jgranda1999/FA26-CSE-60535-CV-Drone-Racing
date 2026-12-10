@@ -632,7 +632,45 @@ The Part 4 filter (no border-touching detections, score ≥ 40) removed most fra
 
 **What I would do next.** Fit the four inner edges with sub-pixel line fitting instead of using the enclosing rectangle, and calibrate any remaining scale against hand labels from validation runs (b). Fuse the heatmap confidence as a measurement weight instead of a hard gate, with τ calibrated on unfiltered validation (P5.3). Implement the course-memory prior so the system knows which gate comes next (c).
 
-## P5.5 How to reproduce
+## P5.5 Extension: course memory + EKF (the Part 1 research question)
+
+Parts 3–5 built the live-perception half of the Part 1 architecture. P5.4(c) showed where it breaks: when the next gate is out of view, or when several gates are visible, the detector reports the wrong gate. That is the gap course memory was designed to fill, so I built and evaluated the remaining state-estimation components offline on real simulator flights.
+
+**Data with ground truth.** 26 of the 231 usable runs (all from the June recording period) were flown on a simulator build that also logged the drone pose and the gate map (`gates.json`, one fixed 6-gate course). Within the frozen Part 4 split they are **16 train / 4 val / 5 test** flights (one val run lacks per-frame pose). For every frame, the ground truth is the next gate's horizontal bearing and range, computed from pose and gate map. It matches detected gate centres to a 0.24° median on test frames.
+
+**Components** ([`code/dronevision/memory.py`](code/dronevision/memory.py), [`code/dronevision/gate_ekf.py`](code/dronevision/gate_ekf.py)):
+- **Course memory and recall.** Each frame of the 16 training flights is stored as an ImageNet ResNet-18 global descriptor (no training on race data), labeled with where the next gate was and keyed by the active gate index, which the simulator reports live. Recall returns the median label of the 10 most similar stored frames, with an uncertainty from the neighbours' spread and similarity. It needs only the image, so it works whether or not the gate is visible.
+- **EKF.** State: next-gate bearing, range and closing speed. The gyro yaw rate drives the prediction. Detections update the state only if they pass a Mahalanobis gate, so a wrong gate or a false alarm that the detector ranked first can be rejected. Recall updates every frame, and a gate pass re-initialises the state from recall.
+- **Camera model for detections.** A pixel is converted to a horizontal bearing using the 20° camera tilt and the drone's roll and pitch. The three parameters were fitted on training flights and came out physically consistent (tilt 20.7°, roll/pitch gains 0.95/1.03). This halves the detection bearing error on validation (0.51° → 0.24°).
+
+Noise parameters were grid-searched on the validation flights; the test flights were run once.
+
+**Results on the 5 test flights** (next-gate bearing error, mean with each frame capped at 30°; 6,584 in-race frames):
+
+| Frames | Detection only (Parts 3–5) | Recall only | EKF: vision + IMU | EKF: vision + IMU + recall |
+|---|---|---|---|---|
+| All in-race | 5.07° | **0.93°** | 5.83° | 1.23° |
+| Next gate off-screen (n = 333) | 29.1° | **9.2°** | 29.5° | 10.4° |
+| Detector's top pick is the wrong gate (n = 723) | 20.5° | **1.7°** | 17.5° | 2.8° |
+| First second after a gate pass (n = 1,004) | 4.2° | **0.65°** | 5.1° | 1.05° |
+| Range error, median (all) | 6.4% | 1.2% | 9.1% | **1.0%** |
+| Reports a gate while the next gate is off-screen | 100% | n/a | 65% | **16%** |
+
+**Answer to the research question.** Recalled course knowledge localises the next gate far better than live detection alone: about 5× lower error overall and 12× lower when the detector picks the wrong gate. Recall also removes most false alarms when the gate is off-screen. Validation showed the same ranking. **Fusing recall with detection did not beat recall alone on these flights.** The fused EKF stays close to recall and keeps the best range estimate, but detections add no bearing accuracy on top of recall.
+
+**Why, and the main caveat.** All 26 ground-truth flights were flown by the same ground-truth guidance controller, so their trajectories repeat closely and the memory has almost always seen nearly the same view. This makes recall look better than it would for a pilot flying different lines, and it leaves little for detection to correct. The fusion design is meant for exactly the case these logs do not contain: a flight that departs from memory. Testing that needs new flights with a different pilot, which is the closed-loop work below. Two further limitations: the memory labels come from simulator ground truth on the training flights (Part 1 planned to derive them from later detections), and roll/pitch for the camera model come from logged attitude, which on a real drone would come from the AHRS.
+
+## P5.6 Remaining work: closed-loop flight and a live demo
+
+The live demo planned for Part 5 depends on the AI-GP simulator, which no longer loads any course (all events closed after the competition). If the organizers reopen a training event for academic use, the pilot below can fly it directly. Either way, the next step is closed-loop flight in an open simulator:
+
+1. **Simulator.** PX4 SITL with Gazebo (gz-sim 10). Built and smoke-tested on this machine: PX4 boots with a camera quadrotor, and the camera, IMU and odometry topics are published, with MAVLink offboard control on UDP 14540.
+2. **Course.** A Gazebo world generated from `gates.json` (the same 6-gate layout) with AI-GP-style orange gates, and the camera matched to the spec (640×360, 90° HFOV, 20° up-tilt).
+3. **Same interface as AI-GP.** A small bridge streams Gazebo camera frames over the AI-GP UDP chunked-JPEG protocol, and race status (active gate) comes from a referee process. The pilot code then runs unchanged on either simulator, so a restored AI-GP simulator would be a drop-in.
+4. **Pilot.** Detector → memory/recall → EKF → guidance → PX4 velocity setpoints. The MAVLink plumbing and guidance design (stopping-distance speed limit, aiming past the gate) are adapted, with credit, from the UAV-ND team autopilot (`UAV-ND/ai-gp-autopilot`, contributors including WinstonT and myself).
+5. **Experiment.** Build a Gazebo memory from a few ground-truth laps, then fly vision-only laps with detection-only vs fused estimation and compare gates passed and lap time. This tests the case P5.5 could not: flights that depart from memory.
+
+## P5.7 How to reproduce
 
 The [recordings archive](https://drive.google.com/file/d/1ss_sqojR-ypow5OLYwiiSn95LnikLdZm/view?usp=sharing) goes in `data/raw/runs_150.zip`. From the repo root, after `pip install -r code/requirements.txt`:
 
@@ -647,16 +685,21 @@ python code/scripts/eval_part5.py --splits val --part4-labels NONE \
        --out data/part5_metrics_val_random.csv --summary data/part5_summary_val_random.csv
 python code/scripts/eval_gt.py                         # hand-label metrics (data/part5_gt/annotations.json)
 python code/scripts/part5_figures.py
+# P5.5 extension (course memory + EKF, ground-truth course)
+python code/scripts/memory_build_dataset.py     # per-frame GT bearing/range, candidates, gyro
+python code/scripts/memory_embed.py             # ResNet-18 descriptors
+python code/scripts/memory_tune.py              # EKF noise grid on val only
+python code/scripts/memory_eval.py --split test # ablation (run once)
 ```
 
 `code/scripts/make_annotation_set.py` rebuilds the blind annotation sample and the browser-based labeling tool.
 
-## P5.6 Model weights
+## P5.8 Model weights
 
 Not pushed to GitHub (EyePreserve pattern):
 - **Corner CNN (Part 4 recipe, retrained):** *(add Google Drive link after upload)*
 - **Heatmap corner head + τ (Part 5):** *(add Google Drive link after upload)*
 
-## P5.7 Use of generative AI (Part 5)
+## P5.9 Use of generative AI (Part 5)
 
-Claude (Claude Code) wrote the Part 5 scripts (heatmap head, evaluation, annotation tool, figures), ran the experiments, found the filtered Part 4 validation sample and the `minAreaRect` size bias, and drafted this section. **My contributions:** I chose the confidence head as the improvement and decided to add hand-annotated ground truth to the test evaluation. I annotated all 138 test frames myself. I spotted that the Part 4 validation numbers came from the classical teacher, which started the investigation in P5.4(a–b). I agreed to keep τ fixed rather than re-tune it after seeing test results. I reviewed the numbers, figures and text before submission.
+Claude (Claude Code) wrote the Part 5 scripts (heatmap head, evaluation, annotation tool, figures), ran the experiments, found the filtered Part 4 validation sample and the `minAreaRect` size bias, and drafted this section, including the P5.5 extension (memory, EKF, camera-model fit, ablation) and the PX4/Gazebo setup. **My contributions:** I chose the confidence head as the improvement and decided to add hand-annotated ground truth to the test evaluation. I annotated all 138 test frames myself. I spotted that the Part 4 validation numbers came from the classical teacher, which started the investigation in P5.4(a–b). I agreed to keep τ fixed rather than re-tune it after seeing test results. I asked for the course memory, EKF and closed-loop work to complete the Part 1 architecture, chose PX4 + Gazebo as the replacement simulator, and approved reusing the UAV-ND team autopilot code with credit. I reviewed the numbers, figures and text before submission.
