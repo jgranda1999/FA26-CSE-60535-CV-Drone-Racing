@@ -9,3 +9,6 @@ code/weights/
 **/__pycache__/
 *.pyc
 .venv/
+
+# Part 5: annotation tool embeds JPEGs (~10 MB); annotations.json is committed
+data/part5_gt/annotate.html

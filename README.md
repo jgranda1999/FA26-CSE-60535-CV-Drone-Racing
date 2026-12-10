@@ -531,3 +531,132 @@ Weights are **not** pushed to GitHub. Host them on Google Drive, grant Adam acce
 ## P4.8 Use of generative AI (Part 4)
 
 Cursor / Claude helped implement the corner CNN, training scripts, outer-frame fallback, `run_part4.py`, and this report section. **My contributions:** decided that the CNN is required, locked Part 4 to offline known-data evaluation, deferred live closed-loop to Part 5 after confirming with the instructor, chose pseudo-labels + attempt-based split, and selected the outer-frame fallback as the one small improvement. I review the metrics and figures before submission.
+
+---
+
+# Semester project (Part 5): Final update
+
+# Part 5: Test on Sequestered Data + Heatmap Corner Head with Confidence
+
+> **Status.** Every number in this section comes from the 46-run test split frozen in Part 4 (seed `60535`), plus 138 test frames whose corners I annotated by hand for this part. No test run appears in any label, training or validation file from Parts 2–4 (checked by run ID). The one improvement implemented is the confidence head proposed in P4.4 (idea 2). **The live simulator demo listed as a Part 5 ambition could not be done:** after the competition, the AI-GP organizers closed every event in the simulator (v1.0.3391), so no course can be loaded. The evaluation is therefore offline, as in Part 4.
+
+## P5.1 Test dataset
+
+| | Train | Val | **Test** |
+|---|---|---|---|
+| Runs (whole flights) | 138 | 47 | **46** |
+| Camera frames | 196,863 | 57,866 | **61,498** |
+| Attempts (crash → restart) | 630 | 181 | **197** |
+| Flight time | 2.1 h | 0.8 h | **0.7 h** |
+| Runs by recording period (Jun / early Jul / late Jul) | 45 / 26 / 67 | 15 / 9 / 23 | **15 / 10 / 21** |
+| Runs by deepest gate (g0 / g1 / g2+) | 22 / 99 / 17 | 9 / 33 / 5 | **7 / 33 / 6** |
+| Hand-annotated frames | none | none | **138** (118 with the next gate visible, 20 without) |
+
+**How it differs from train/val.** The split is by whole run, so every test frame comes from a flight the method has never seen: a different trajectory, speed profile, crash and restart sequence, and camera frame-loss pattern. The three recording periods also correspond to different controller and logger versions (Part 2), and the stratified split puts each period in the test set in about the same proportion as in train. The test set also brings **a new kind of label**: 138 frames (3 random frames per run, drawn without looking at any model output) with the four inner corners of the *next* gate clicked by hand, or marked "not visible". Parts 3–4 had only classical pseudo-labels, so these are the first labels in the project that are independent of the classical detector.
+
+**Why this is sufficient, and where it falls short.** The course, gates and lighting are identical on every flight (that is the premise of the project), so the deployment question is whether the pipeline generalizes *across flights*, not across environments. Whole-run holdout across all three recording periods tests that directly, and the hand labels make it possible to measure accuracy rather than agreement with the teacher. The limitation: the test set does not cover a new course, new lighting or real camera images, and it contains few frames beyond gate 2 because no logged run got far into the course.
+
+## P5.2 Test metrics (same as Part 4)
+
+Part 4 metrics, with each split sampled as 100 random detected frames per run. The first column reproduces the Part 4 validation set; see P5.4(a) for why the second column is the fair comparison.
+
+| Metric | Val, Part 4 sample | Val, random (same protocol as test) | **Test** |
+|---|---|---|---|
+| Frame-level detection rate, all frames | 92.5% | 92.5% | **93.2%** |
+| … gate 0 / gate 1 / gate 2+ | 98.3 / 74.6 / 90.7% | same | **98.2 / 76.2 / 90.9%** |
+| Classical PnP reprojection, median / mean (px) | 0.300 / 0.38 | 0.322 / 1.27 | **0.322 / 1.87** |
+| Corner CNN (Part 4) reprojection, median / mean (px) | 0.183 / 0.34 | 0.302 / 1.21 | **0.331 / 1.71** |
+| Heatmap head (Part 5) reprojection, median / mean (px) | 0.242 / 0.38 | 0.343 / 1.23 | **0.353 / 1.70** |
+| CNN vs classical corners, median L2 (px) | 0.48 | 0.70 | **0.68** |
+| Frames with classical reprojection > 2 px | 0.0% | 4.6% | **5.6%** |
+
+The Part 4 CNN was retrained with the committed recipe, because the original weights were never uploaded. With the same validation rows and evaluation script, classical numbers reproduce exactly (0.300 px) and the CNN lands at 0.18 px against the 0.23 px reported in Part 4. Training is unseeded, so a small difference is expected.
+
+**Metrics against hand ground truth** (test only; the next gate is "correct" when the detected centre lies within half a gate side of the hand-labeled centre):
+
+| Detection outcome (138 frames) | Count |
+|---|---|
+| Next gate visible, correct gate ranked first | 106 / 118 (**89.8%**) |
+| Next gate visible, a different gate ranked first | 8 |
+| Next gate visible, no detection | 4 |
+| Next gate not visible, detector still reports a gate (false alarm) | **10 / 20** |
+
+| Correct-gate frames (n = 106) | Classical | Corner CNN (P4) | Heatmap (P5) | Heatmap + gate (P5) |
+|---|---|---|---|---|
+| Corner error vs hand GT, median (px) | 2.45 | 2.63 | **2.34** | 2.39 |
+| … mean / 90th percentile (px) | 4.12 / 7.88 | 4.31 / 8.10 | **3.83 / 7.12** | 4.06 / 7.49 |
+| … inner-hole detections (n = 91), median | **2.24** | 2.48 | 2.30 | 2.30 |
+| … outer-frame fallback (n = 15), median | 5.92 | 4.26 | **3.99** | 5.67 |
+| PnP range error, median | **5.4%** | 6.0% | 5.9% | 6.1% |
+| PnP bearing error, median | 0.11° | 0.12° | 0.13° | 0.13° |
+
+![True corner error CDF](figures/part5_error_cdf.png)
+
+## P5.3 The improvement: heatmap corner head with confidence
+
+**What was built** ([`code/dronevision/corner_heatmap.py`](code/dronevision/corner_heatmap.py)). In place of the Part 4 regressor (conv → fully connected → 8 numbers), a small U-Net (1.5 M parameters) predicts one 64×64 heatmap per corner inside the same 128×128 crop. Corners are read out with a differentiable soft-argmax (DSNT), and the spread of each heatmap, σ, converted to image pixels, is the model's uncertainty. The worst corner, σ_max, is the gate-level confidence. When σ_max > τ the refinement is rejected and the classical corners are kept. Training uses exactly the Part 4 crops, augmentation and pseudo-labels, so the head is the only difference. τ = 5.83 px (95th percentile of validation σ_max) was fixed before the test split was opened.
+
+**Did it generalize better?** Partly. Against hand ground truth, the raw heatmap head is the most accurate of the three corner estimators: mean error 3.83 vs 4.12 px classical (paired bootstrap 95% CI of the difference: −0.77 to −0.01 px; Wilcoxon p = 0.06), and a lower 90th percentile (7.1 vs 7.9 px). The Part 4 CNN is slightly *worse* than its teacher on test (+0.19 px mean, n.s.). The heatmap head's gain is concentrated where the teacher is weakest: on outer-frame fallback detections it beats classical on 13 of 15 frames (median 3.99 vs 5.92 px), and it cuts the worst border-clipped case from 53 to 32 px. Spatial heatmaps can place a corner where the image evidence is, rather than regressing toward the average quad shape, which explains why they cope better with partial and point-blank gates.
+
+**The confidence works; the gate as designed does not.** σ_max tracks real error on unseen flights: Spearman ρ = 0.68 against hand-labeled error, and AUROC 0.76 for flagging corners more than 5 px off. On the pseudo-labeled test sample, the gate accepted 84% of normal frames but only 1.2% of the frames with reprojection above 2 px. **But rejecting a refinement means falling back to classical corners, and those are worse on exactly the hard frames:** on the 22 rejected test frames the heatmap head was better than classical 68% of the time. Gating therefore throws away most of the gain (mean 4.06 vs 3.83 px). Two lessons:
+1. The confidence should weight the measurement (as in the EKF from Part 1), not drive a hard switch to a weaker estimator.
+2. τ was calibrated on the Part 4 validation sample, which turned out to be filtered (P5.4a). The gate accepted 95% there but only 79–81% on unfiltered validation and test. I did not re-tune τ after seeing test results; re-calibrating it on unfiltered validation is the obvious fix.
+
+![Confidence vs error](figures/part5_confidence.png)
+
+## P5.4 Why performance degrades on test
+
+**(a) The largest apparent drop is a validation artifact, not a test effect.** Part 4 reported 0.30 / 0.23 px (classical / CNN) median reprojection on validation. Comparing it with the test numbers uncovered a problem: the 4,700 validation rows in `data/labels_multi_train.csv` were a **filtered** subsample. The subsample has no border-touching detections, no detection score below 40, and no frame with reprojection above 1.67 px, while the full validation label set has 5.7% of frames above 2 px. No committed script produces this file, so the filter was applied ad hoc during Part 4. Scored with the same random protocol as test, validation and test are close: identical classical medians (0.322 px), detection rates within one point, and a 4.6% vs 5.6% tail. **The Part 4 CNN's apparent 40% advantage (0.18 vs 0.30 px) shrinks to 6% on unfiltered validation and turns into a small loss on test.** The remaining validation→test difference is a heavier tail (mean 1.27 → 1.87 px), concentrated in a few runs and in outer-fallback detections (17% of those exceed 2 px, against 3% of inner-hole detections).
+
+**(b) Pseudo-label metrics hide a real ~2.4 px error and a 6% size bias.** Reprojection error measures only how square-like the four corners are, and "CNN vs classical" measures agreement with the teacher. Neither shows that the corners are in the right place. Against hand labels, the typical corner error is 2.4 px, about 8× the reprojection number. The main cause is systematic: `minAreaRect` returns the smallest rectangle that *encloses* the hole contour, so it always sits on or outside the true inner edge, and every bump or perspective tilt pushes it further out. Classical quads are a median **6.1% larger** than the hand-labeled square (IQR 3.3–9.3%) at every gate size, and PnP therefore places the gate **5.4% too close in 96% of frames** (about 0.6 m at the typical 11 m range). Both learned models were trained on these corners and inherit the bias (6.3% and 5.9%). A model trained only on pseudo-labels cannot remove its teacher's systematic error, so learning alone could never fix it.
+
+![Corner size bias](figures/part5_corner_bias.jpg)
+
+*Typical (median-error) test frames, zoomed: the classical quad (blue) sits outside the hand-labeled inner edge (white) on all sides.*
+
+**(c) Picking the next gate fails when the next gate is not in view.** The largest error source in practice is not corner precision but the choice of gate. In 10 of the 20 annotated frames where the next gate was off-screen, the detector still reported a gate, usually a passed or distant gate found through the outer-frame fallback. It also ranked the wrong gate first in 8 of 118 frames where the next gate was visible. The detector has no notion of course order, so it ranks gates by size and squareness. This is the same failure that crashed the logged flights in Appendix A (turning toward a gate that is not yet visible), and it is what the course-memory component from Part 1 was designed to address.
+
+![Off-screen next gate](figures/part5_offscreen.gif)
+
+*Test run `run_20260705_003801`: after gate 0 is passed (the active gate switches to 1), the drone turns toward gate 1, which is out of view, and the detector keeps reporting other gates as "next" (blue = selected detection, gray = others, aqua = heatmap corners).*
+
+**(d) The remaining failures are rare appearance cases** ([gallery](figures/part5_failures.jpg)):
+- **Distant gates at the race start:** all 4 misses are gates only about 20 px wide in the first frames of an attempt.
+- **The start gate:** a lit display inside its frame is taken for the inner square (19.6 px error).
+- **Point-blank gates clipped by the image border:** the outer-fallback estimate cannot recover corners outside the image (35–53 px error).
+- **Extreme roll during crashes.**
+
+The Part 4 filter (no border-touching detections, score ≥ 40) removed most frames of this kind from validation, which is why they look like "test degradation".
+
+![Failure gallery](figures/part5_failures.jpg)
+
+**What I would do next.** Fit the four inner edges with sub-pixel line fitting instead of using the enclosing rectangle, and calibrate any remaining scale against hand labels from validation runs (b). Fuse the heatmap confidence as a measurement weight instead of a hard gate, with τ calibrated on unfiltered validation (P5.3). Implement the course-memory prior so the system knows which gate comes next (c).
+
+## P5.5 How to reproduce
+
+The [recordings archive](https://drive.google.com/file/d/1ss_sqojR-ypow5OLYwiiSn95LnikLdZm/view?usp=sharing) goes in `data/raw/runs_150.zip`. From the repo root, after `pip install -r code/requirements.txt`:
+
+```bash
+python code/scripts/extract_split_runs.py --zip data/raw/runs_150.zip --outdir data/recordings --splits train,val,test
+python code/scripts/train_corner_cnn.py --recordings data/recordings --labels data/labels_multi_train.csv --outdir code/weights --epochs 12
+python code/scripts/train_corner_heatmap.py            # Part 5 head; fixes tau on val
+python code/scripts/part5_detect_all.py --split val
+python code/scripts/part5_detect_all.py --split test --i-understand-this-is-test
+python code/scripts/eval_part5.py                      # Part 4 metrics, val (Part 4 sample) + test
+python code/scripts/eval_part5.py --splits val --part4-labels NONE \
+       --out data/part5_metrics_val_random.csv --summary data/part5_summary_val_random.csv
+python code/scripts/eval_gt.py                         # hand-label metrics (data/part5_gt/annotations.json)
+python code/scripts/part5_figures.py
+```
+
+`code/scripts/make_annotation_set.py` rebuilds the blind annotation sample and the browser-based labeling tool.
+
+## P5.6 Model weights
+
+Not pushed to GitHub (EyePreserve pattern):
+- **Corner CNN (Part 4 recipe, retrained):** *(add Google Drive link after upload)*
+- **Heatmap corner head + τ (Part 5):** *(add Google Drive link after upload)*
+
+## P5.7 Use of generative AI (Part 5)
+
+Claude (Claude Code) wrote the Part 5 scripts (heatmap head, evaluation, annotation tool, figures), ran the experiments, found the filtered Part 4 validation sample and the `minAreaRect` size bias, and drafted this section. **My contributions:** I chose the confidence head as the improvement and decided to add hand-annotated ground truth to the test evaluation. I annotated all 138 test frames myself. I spotted that the Part 4 validation numbers came from the classical teacher, which started the investigation in P5.4(a–b). I agreed to keep τ fixed rather than re-tune it after seeing test results. I reviewed the numbers, figures and text before submission.
