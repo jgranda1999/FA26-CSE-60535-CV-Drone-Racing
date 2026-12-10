@@ -1,0 +1,4 @@
+method,correct_gate_chosen,false_alarm_offscreen,n_correct_available,n_offscreen_with_dets
+det_only,0.9894962486602358,1.0,4665,207
+ekf_vis_imu,0.8085744908896034,0.6473429951690821,4665,207
+ekf_fused,0.7594855305466238,0.15942028985507245,4665,207

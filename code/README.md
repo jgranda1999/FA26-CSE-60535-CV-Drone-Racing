@@ -83,6 +83,23 @@ python scripts/eval_part4.py --input ../sample-data/run_20260731_004531.zip --la
 python run_part3.py --input ../sample-data/run_20260731_004531.zip --outdir out
 ```
 
+## Part 5 — sequestered test + heatmap corner head
+
+See the root README, Part 5, for results. Pipeline (from the repo root):
+
+```bash
+python code/scripts/train_corner_heatmap.py                     # heatmap head, tau fixed on val
+python code/scripts/part5_detect_all.py --split test --i-understand-this-is-test
+python code/scripts/eval_part5.py                               # Part 4 metrics on val + test
+python code/scripts/make_annotation_set.py                      # blind hand-label sample + HTML tool
+python code/scripts/eval_gt.py                                  # metrics vs hand labels
+python code/scripts/part5_figures.py
+```
+
+Course memory + EKF (P5.5): `dronevision/memory.py`, `dronevision/gate_ekf.py`, scripts `memory_build_dataset.py`, `memory_embed.py`, `memory_tune.py`, `memory_eval.py`.
+
+New module: `dronevision/corner_heatmap.py` (U-Net heatmaps, soft-argmax corners, sigma confidence, gate).
+
 ## Use as a library (Part 5-ready: single BGR frame)
 
 ```python
