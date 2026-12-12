@@ -100,6 +100,11 @@ Course memory + EKF (P5.5): `dronevision/memory.py`, `dronevision/gate_ekf.py`, 
 
 New module: `dronevision/corner_heatmap.py` (U-Net heatmaps, soft-argmax corners, sigma confidence, gate).
 
+## Closed-loop flight (Part 5, P5.6)
+
+The pilot, Gazebo course generator, AI-GP-protocol bridge/referee and run scripts live in
+[`../sim/`](../sim/); see the root README, P5.6 and P5.7, for results and commands.
+
 ## Use as a library (Part 5-ready: single BGR frame)
 
 ```python

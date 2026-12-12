@@ -4,3 +4,7 @@ pandas>=2.0
 matplotlib>=3.7
 torch>=2.0
 gdown>=5.0
+# Part 5 extension: course memory, closed-loop pilot (sim/), lap videos
+torchvision>=0.17
+pymavlink>=2.4
+imageio[ffmpeg]>=2.30
