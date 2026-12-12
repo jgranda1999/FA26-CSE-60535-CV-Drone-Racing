@@ -671,7 +671,7 @@ The AI-GP simulator no longer loads any course (all events were closed after the
 - **Courses** ([`sim/gz/gen_course.py`](sim/gz/gen_course.py), [figure](figures/gz_courses.png)):
   - the 6-gate AI-GP course rebuilt from the logged gate map;
   - `course20`, a 429 m, 20-gate flowing course;
-  - three **unseen** random 20-gate maps (`map_a/b/c`) that played no part in developing the pilot;
+  - five **unseen** random 20-gate maps (`map_a`–`map_e`) that played no part in developing the pilot (`map_d` and `map_e` were generated after the pilot was finished);
   - `tech20`, a compact technical map: 20 gates in 70 × 82 m, 9 turns of 60–93°, and S-curves.
 
 **Pilots compared** (same guidance; they differ only in how the next gate is estimated):
@@ -683,15 +683,17 @@ The AI-GP simulator no longer loads any course (all events were closed after the
   - **search** when nothing has been seen yet.
 - **vision + course memory**: the P5.5 fused design. Recall from 4 ground-truth laps of that course is stored course-relative (bearing + gyro heading), so it recalls *place*, not *nose direction*.
 
-**Results** (final code; lap time in simulation seconds; one run per cell unless noted):
+**Results** (final code, every run listed; lap time in simulation seconds; detection-only and perfect perception flown once per course):
 
 | Course | Perfect perception | Detection only | Vision, no memory | Vision + course memory |
 |---|---|---|---|---|
-| course20 (429 m, 7 m/s) | 20/20, 69.3 s | crash after 7 | **3 of 3 clean**, 73.1 / 73.2 / 73.4 s | — |
-| map_a, unseen (451 m, 7 m/s) | 20/20, 72.4 s | crash after 2 | **20/20, 76.8 s** | — |
-| map_b, unseen (430 m, 7 m/s) | 20/20, 67.8 s | crash after 1 | **20/20, 72.2 s** | — |
-| map_c, unseen (429 m, 7 m/s) | 20/20, 67.0 s | crash after 0 | **20/20, 71.5 s** | — |
-| tech20, compact (236 m, 5 m/s) | 20/20, 61.3 s | crash after 1 | crash after 2 | **4 of 4 clean**, 63.1–63.3 s (2 batch + 2 live demos) |
+| course20 (429 m, 7 m/s) | 20/20, 69.3 s | crash after 7 | **3 of 3 clean**, 73.5 / 73.2 / 73.4 s | — |
+| map_a, unseen (451 m, 7 m/s) | 20/20, 72.4 s | crash after 2 | **3 of 3 clean**, 77.0 / 77.9 / 77.9 s | — |
+| map_b, unseen (430 m, 7 m/s) | 20/20, 67.8 s | crash after 1 | **3 of 3 clean**, 72.3 / 72.0 / 72.1 s | — |
+| map_c, unseen (429 m, 7 m/s) | 20/20, 67.0 s | crash after 0 | **3 of 3 clean**, 70.9 / 71.1 / 71.1 s | — |
+| map_d, unseen (447 m, 7 m/s) | 20/20, 72.2 s | — | **20/20, 75.7 s** | — |
+| map_e, unseen (432 m, 7 m/s) | 20/20, 70.4 s | — | **20/20, 74.0 s** | — |
+| tech20, compact (236 m, 5 m/s) | 20/20, 61.3 s | crash after 1 | crash after 2 | **4 of 4 clean**, 63.3 / 63.2 s batch, 63.3 / 63.1 s live demos (flown just before the final range fix) |
 
 ![Trajectories](figures/gz_trajectories.png)
 
@@ -700,7 +702,7 @@ The AI-GP simulator no longer loads any course (all events were closed after the
 *tech20 S-curves (gates 11–17) flown by the vision + memory pilot in a live demo. Blue outline = the gate the estimator accepted, gray = other gates, green cross = the pilot's 3-D next-gate estimate. The full lap is in [`figures/gz_tech20_fused_lap.mp4`](figures/gz_tech20_fused_lap.mp4).*
 
 **What this shows.**
-1. **The perception pipeline generalizes across maps.** On every flowing course, including three maps it never saw, the map-agnostic vision pilot completed all 20 gates, within 4–5 s of perfect perception. The same detector without the EKF and association rules (detection only) crashes within the first few gates everywhere, usually by chasing a farther gate after a turn.
+1. **The perception pipeline generalizes across maps.** On every flowing course, including five random maps it never saw, the map-agnostic vision pilot completed all 20 gates in **every one of its 14 runs**, within 3.5–5.5 s of perfect perception and with lap times repeatable to under 1 s across runs on the same map. The same detector without the EKF and association rules (detection only) crashes within the first few gates everywhere, usually by chasing a farther gate after a turn.
 2. **Course memory is what solves ambiguous courses, which answers the Part 1 research question in closed loop.** On tech20, gates further down the course are visible from almost everywhere, while the real next gate is often 75–95° off to the side. Without course knowledge the vision pilot cannot tell which visible gate is next and fails at the first hairpin. With recall from 4 laps it completed 4 of 4 laps. Offline (P5.5), fusion could not beat recall because the logged flights repeated each other. Here, every closed-loop flight departs from memory, and the fusion design is what makes recall usable: detections correct recall when the drone is off the memorised line, and recall resolves which gate is next.
 
 **Speed (6-gate AI-GP course).** With perfect perception the guidance flies clean laps up to 13 m/s (15.7 s). This needed velocity-vector steering, so sideways momentum does not slide the drone into the frame. The vision + memory pilot is clean up to **9 m/s (19.95 s, against 19.37 s for perfect perception)** and fails at 10–11 m/s on the steep climb.
@@ -714,7 +716,7 @@ Three fixes were needed to reach 9 m/s:
 - The failures were all about *which gate* and *when*, not corner accuracy: off-screen next gates, a farther gate seen through the current one, recall from a different line, and a far gate's height used as a prior. Each was fixed with a general rule, not per-map tuning.
 - tech20 is flown at 5 m/s. Above that, even perfect perception can enter a gate at an angle after a hairpin. Aiming along the gate's PnP normal (`--align`) was tried and made things worse, probably because of IPPE's normal-flip ambiguity at mid range. A racing-line planner that uses gate orientation is the natural next step.
 - Simplifications: Gazebo's appearance is far simpler than AI-GP's scanned environments; the referee supplies the active-gate index (as AI-GP did); memory labels come from simulator ground truth on recording laps; and PX4's internal velocity controller uses its own GPS-aided estimate. The pilot's perception uses only camera, gyro and attitude.
-- Each unseen map was flown once with the final code; more runs would tighten the generalization claim. All 104 runs (including development runs) are in [`data/gz_results/closed_loop_runs.csv`](data/gz_results/closed_loop_runs.csv).
+- A late bug surfaced on `map_e`: during a search after a sharp turn the range estimate drifted, so the "much farther = the gate behind" rule rejected the real gate. That rule now applies only once the range has been measured, and every vision and fused run in the table was re-flown with this final code. All 114 runs, including development and superseded runs, are in [`data/gz_results/closed_loop_runs.csv`](data/gz_results/closed_loop_runs.csv).
 
 ## P5.7 How to reproduce
 

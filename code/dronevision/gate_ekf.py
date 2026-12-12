@@ -158,7 +158,11 @@ class GateEKF:
                     db = self._maha(z[:1], H[:1], R[:1, :1]) / CHI2_1D_99
                     rng = c.range if np.isfinite(c.range) else 1e3
                     # close to the gate, a much farther candidate is the gate BEHIND it
-                    if self.x[1] < 15.0 and np.isfinite(c.range) and c.range > 1.6 * self.x[1] + 3.0:
+                    # (only once the range has actually been MEASURED: right after a search or
+                    # look-ahead start the range is a guess and must not reject the real gate)
+                    range_known = np.sqrt(self.P[1, 1]) < 0.3 * max(self.x[1], 1.0) + 1.0
+                    if (range_known and self.x[1] < 15.0 and np.isfinite(c.range)
+                            and c.range > 1.6 * self.x[1] + 3.0):
                         db = max(db, 2.0)
                     # ...and a much NEARER candidate in roughly the same direction is the real next
                     # gate (the track may have started on a farther gate while the next was off-screen)
