@@ -14,3 +14,8 @@ code/weights/
 data/part5_gt/annotate.html
 # Part 5 extension: ResNet-18 frame embeddings (~60 MB), regenerate with memory_embed.py
 data/memory/emb_*.npy
+
+# Closed-loop Gazebo runs (frames + logs, ~0.8 GB) and per-course memories (~40 MB):
+# regenerate with sim/run_trial.sh / sim/build_gz_memory.py; results live in data/gz_results/
+data/gz_runs/
+data/gz_memory/

@@ -66,6 +66,10 @@ class EKFParams:
     init_sigma_b: float = 20.0
     init_sigma_r: float = 10.0
     init_speed: float = 6.0
+    # closed-loop additions (defaults keep the offline P5.5 behaviour):
+    rank_penalty: float = 0.0         # Mahalanobis cost per detector rank below the top candidate
+    recall_lat_floor_m: float = 0.0   # recall cannot know lateral position better than this
+    assoc_nearest: bool = False       # gate on bearing only, then take the NEAREST passing candidate
 
 
 @dataclass
@@ -147,23 +151,60 @@ class GateEKF:
             scored = []
             for c in cands:
                 z, H, R, gate = self._det_model(c)
-                scored.append((self._maha(z, H, R) / gate, c, z, H, R))
+                if self.p.assoc_nearest:
+                    # the next gate is the NEAREST gate in about the right direction: gate on
+                    # bearing only (a farther gate's range must not decide the association) and
+                    # rank the passing candidates by range
+                    db = self._maha(z[:1], H[:1], R[:1, :1]) / CHI2_1D_99
+                    rng = c.range if np.isfinite(c.range) else 1e3
+                    # close to the gate, a much farther candidate is the gate BEHIND it
+                    if self.x[1] < 15.0 and np.isfinite(c.range) and c.range > 1.6 * self.x[1] + 3.0:
+                        db = max(db, 2.0)
+                    # ...and a much NEARER candidate in roughly the same direction is the real next
+                    # gate (the track may have started on a farther gate while the next was off-screen)
+                    elif (np.isfinite(c.range) and c.range < 0.7 * self.x[1] - 3.0
+                          and abs(c.bearing - self.x[0]) < 40.0):
+                        db = min(db, 0.5)
+                    # ...and a candidate at the SAME range as the tracked gate is that gate, even if
+                    # the bearing prior (e.g. from recall on a different line) is off by up to 30 deg
+                    elif (np.isfinite(c.range) and 3.0 < self.x[1] < 25.0
+                          and abs(c.range - self.x[1]) < 0.25 * self.x[1] + 1.0
+                          and abs(c.bearing - self.x[0]) < 30.0):
+                        db = min(db, 0.9)
+                    cost = db if db > 1.0 else rng / 1e4   # < 1 for every passing candidate
+                    scored.append((cost, c, z, H, R))
+                    continue
+                cost = self._maha(z, H, R) + self.p.rank_penalty * c.index
+                scored.append((cost / gate, c, z, H, R))
             best = min(scored, key=lambda s: s[0])
             if best[0] <= 1.0:
-                self._update(best[2], best[3], best[4])
+                c, z, H, R = best[1], best[2], best[3], best[4]
+                if (self.p.assoc_nearest and
+                        self._maha(z[:1], H[:1], R[:1, :1]) > CHI2_1D_99):
+                    # accepted by the nearer-gate override: re-acquire on it instead of a partial update
+                    self._init(c.bearing, c.range if np.isfinite(c.range) else self.x[1],
+                               float(np.sqrt(R[0, 0])) * 2, 4.0)
+                else:
+                    self._update(z, H, R)
                 used = best[1].index
                 self.rejected_streak = 0
             else:
                 self.rejected_streak += 1
                 # persistent, unexplained detections: if recall is not anchoring
                 # the track, re-acquire on the top candidate
-                if self.rejected_streak >= self.p.reacquire_after and not self.use_recall:
+                # (nearest-gate mode: never jump to a farther gate while the current one is close --
+                # at point-blank range the gate fills the frame and only the gate behind it is seen)
+                if (self.rejected_streak >= self.p.reacquire_after and not self.use_recall
+                        and not (self.p.assoc_nearest and self.x[1] < 10.0)):
                     c = cands[0]
                     self._init(c.bearing, c.range if np.isfinite(c.range) else self.x[1],
                                self.p.det_sigma_b_outer * 2, self.p.init_sigma_r)
                     used = c.index
         if self.use_recall and recall is not None and not new_gate:
-            R = np.diag([(recall.sigma_bearing_deg * self.p.recall_inflate) ** 2,
+            sb = recall.sigma_bearing_deg * self.p.recall_inflate
+            if self.p.recall_lat_floor_m > 0:
+                sb = max(sb, np.degrees(np.arctan2(self.p.recall_lat_floor_m, max(recall.range_m, 1.0))))
+            R = np.diag([sb ** 2,
                          (recall.sigma_range_m * self.p.recall_inflate) ** 2])
             self._update(np.array([recall.bearing_deg, recall.range_m]), np.array([[1., 0, 0], [0, 1., 0]]), R)
 

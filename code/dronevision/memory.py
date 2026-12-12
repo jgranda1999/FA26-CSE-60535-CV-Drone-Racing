@@ -68,6 +68,8 @@ class Recall:
     sigma_range_m: float
     similarity: float          # cosine similarity of the best neighbour
     n: int
+    dz_m: float = float("nan")         # next gate height above the camera (if stored)
+    sigma_dz_m: float = float("nan")
 
 
 def _circ_median_deg(x: np.ndarray, w: np.ndarray) -> float:
@@ -85,11 +87,13 @@ class CourseMemory:
         self.emb: dict[int, np.ndarray] = {}
         self.lab: dict[int, np.ndarray] = {}
 
-    def fit(self, emb: np.ndarray, active_gate: np.ndarray, bearing: np.ndarray, rng: np.ndarray):
+    def fit(self, emb: np.ndarray, active_gate: np.ndarray, bearing: np.ndarray, rng: np.ndarray,
+            dz: np.ndarray | None = None):
+        dz = np.full(len(bearing), np.nan) if dz is None else dz
         for g in np.unique(active_gate):
             m = active_gate == g
-            self.emb[int(g)] = torch.from_numpy(emb[m])
-            self.lab[int(g)] = np.stack([bearing[m], rng[m]], 1)
+            self.emb[int(g)] = torch.from_numpy(np.ascontiguousarray(emb[m], dtype=np.float32))
+            self.lab[int(g)] = np.stack([bearing[m], rng[m], dz[m]], 1)
         return self
 
     def __len__(self) -> int:
@@ -111,7 +115,10 @@ class CourseMemory:
         mad_r = 1.4826 * float(np.median(np.abs(lab[:, 1] - r)))
         # inflate when even the best match is dissimilar (unfamiliar view)
         infl = 1.0 + max(0.0, (0.9 - float(s.max()))) / self.sim_scale
+        dzs = lab[:, 2]
+        dz = float(np.median(dzs)) if np.isfinite(dzs).all() else float("nan")
+        sdz = (max(0.2, 1.4826 * float(np.median(np.abs(dzs - dz)))) * infl) if np.isfinite(dz) else float("nan")
         return Recall(bearing_deg=b, range_m=r,
                       sigma_bearing_deg=max(self.min_sigma_deg, mad_b) * infl,
                       sigma_range_m=max(0.5, mad_r) * infl,
-                      similarity=float(s.max()), n=k)
+                      similarity=float(s.max()), n=k, dz_m=dz, sigma_dz_m=sdz)

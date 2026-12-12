@@ -660,15 +660,61 @@ Noise parameters were grid-searched on the validation flights; the test flights 
 
 **Why, and the main caveat.** All 26 ground-truth flights were flown by the same ground-truth guidance controller, so their trajectories repeat closely and the memory has almost always seen nearly the same view. This makes recall look better than it would for a pilot flying different lines, and it leaves little for detection to correct. The fusion design is meant for exactly the case these logs do not contain: a flight that departs from memory. Testing that needs new flights with a different pilot, which is the closed-loop work below. Two further limitations: the memory labels come from simulator ground truth on the training flights (Part 1 planned to derive them from later detections), and roll/pitch for the camera model come from logged attitude, which on a real drone would come from the AHRS.
 
-## P5.6 Remaining work: closed-loop flight and a live demo
+## P5.6 Closed-loop flight in Gazebo (in place of the AI-GP live demo)
 
-The live demo planned for Part 5 depends on the AI-GP simulator, which no longer loads any course (all events closed after the competition). If the organizers reopen a training event for academic use, the pilot below can fly it directly. Either way, the next step is closed-loop flight in an open simulator:
+The AI-GP simulator no longer loads any course (all events were closed after the competition), so the live demo planned for Part 5 was rebuilt on open tools. The full pipeline now flies closed-loop, in real time, on courses it has never seen.
 
-1. **Simulator.** PX4 SITL with Gazebo (gz-sim 10). Built and smoke-tested on this machine: PX4 boots with a camera quadrotor, and the camera, IMU and odometry topics are published, with MAVLink offboard control on UDP 14540.
-2. **Course.** A Gazebo world generated from `gates.json` (the same 6-gate layout) with AI-GP-style orange gates, and the camera matched to the spec (640×360, 90° HFOV, 20° up-tilt).
-3. **Same interface as AI-GP.** A small bridge streams Gazebo camera frames over the AI-GP UDP chunked-JPEG protocol, and race status (active gate) comes from a referee process. The pilot code then runs unchanged on either simulator, so a restored AI-GP simulator would be a drop-in.
-4. **Pilot.** Detector → memory/recall → EKF → guidance → PX4 velocity setpoints. The MAVLink plumbing and guidance design (stopping-distance speed limit, aiming past the gate) are adapted, with credit, from the UAV-ND team autopilot (`UAV-ND/ai-gp-autopilot`, contributors including WinstonT and myself).
-5. **Experiment.** Build a Gazebo memory from a few ground-truth laps, then fly vision-only laps with detection-only vs fused estimation and compare gates passed and lap time. This tests the case P5.5 could not: flights that depart from memory.
+**Setup** ([`sim/`](sim/)):
+- **Simulator.** PX4 SITL + Gazebo (gz-sim 10). Gates are AI-GP-style orange squares (2.7 m outer, 1.5 m opening). The camera matches the AI-GP spec: 640×360, 90° HFOV, 20° up-tilt, 30 Hz.
+- **Same interface as AI-GP.** A bridge streams camera frames over the AI-GP UDP chunked-JPEG protocol and publishes race status (the active gate), as the AI-GP simulator did. The pilot code would therefore run unchanged on a restored AI-GP simulator. The bridge also acts as referee: a gate counts as passed when the drone crosses its plane inside the opening, and lap time is simulation time from leaving the pad.
+- **Pilot** ([`sim/pilot/pilot.py`](sim/pilot/pilot.py)). Unchanged Part 3 detector → horizontal bearing/range/height through the 20° camera model → next-gate EKF (gyro prediction) → guidance → PX4 velocity setpoints. The MAVLink plumbing and guidance lessons ("do not yaw-chase the gate", slow down by distance) are adapted from the UAV-ND team autopilot ([`UAV-ND/ai-gp-autopilot`](https://github.com/UAV-ND/ai-gp-autopilot), contributors including WinstonT and myself).
+- **Courses** ([`sim/gz/gen_course.py`](sim/gz/gen_course.py), [figure](figures/gz_courses.png)):
+  - the 6-gate AI-GP course rebuilt from the logged gate map;
+  - `course20`, a 429 m, 20-gate flowing course;
+  - three **unseen** random 20-gate maps (`map_a/b/c`) that played no part in developing the pilot;
+  - `tech20`, a compact technical map: 20 gates in 70 × 82 m, 9 turns of 60–93°, and S-curves.
+
+**Pilots compared** (same guidance; they differ only in how the next gate is estimated):
+- **perfect perception**: ground-truth gate position, the upper bound.
+- **detection only**: the Part 3–5 pipeline as is (top-ranked detection).
+- **vision**: map-agnostic, no memory. Detection + EKF plus three rules that need no map:
+  - **nearest-gate association**: the next gate is the nearest one in roughly the right direction, so a much farther gate is the one behind it;
+  - **look-ahead**: the next gate is often seen off to the side while approaching the current one, so its course-relative direction is remembered;
+  - **search** when nothing has been seen yet.
+- **vision + course memory**: the P5.5 fused design. Recall from 4 ground-truth laps of that course is stored course-relative (bearing + gyro heading), so it recalls *place*, not *nose direction*.
+
+**Results** (final code; lap time in simulation seconds; one run per cell unless noted):
+
+| Course | Perfect perception | Detection only | Vision, no memory | Vision + course memory |
+|---|---|---|---|---|
+| course20 (429 m, 7 m/s) | 20/20, 69.3 s | crash after 7 | **3 of 3 clean**, 73.1 / 73.2 / 73.4 s | — |
+| map_a, unseen (451 m, 7 m/s) | 20/20, 72.4 s | crash after 2 | **20/20, 76.8 s** | — |
+| map_b, unseen (430 m, 7 m/s) | 20/20, 67.8 s | crash after 1 | **20/20, 72.2 s** | — |
+| map_c, unseen (429 m, 7 m/s) | 20/20, 67.0 s | crash after 0 | **20/20, 71.5 s** | — |
+| tech20, compact (236 m, 5 m/s) | 20/20, 61.3 s | crash after 1 | crash after 2 | **4 of 4 clean**, 63.1–63.3 s (2 batch + 2 live demos) |
+
+![Trajectories](figures/gz_trajectories.png)
+
+![tech20 S-curves, vision + course memory](figures/gz_tech20_scurves.gif)
+
+*tech20 S-curves (gates 11–17) flown by the vision + memory pilot in a live demo. Blue outline = the gate the estimator accepted, gray = other gates, green cross = the pilot's 3-D next-gate estimate. The full lap is in [`figures/gz_tech20_fused_lap.mp4`](figures/gz_tech20_fused_lap.mp4).*
+
+**What this shows.**
+1. **The perception pipeline generalizes across maps.** On every flowing course, including three maps it never saw, the map-agnostic vision pilot completed all 20 gates, within 4–5 s of perfect perception. The same detector without the EKF and association rules (detection only) crashes within the first few gates everywhere, usually by chasing a farther gate after a turn.
+2. **Course memory is what solves ambiguous courses, which answers the Part 1 research question in closed loop.** On tech20, gates further down the course are visible from almost everywhere, while the real next gate is often 75–95° off to the side. Without course knowledge the vision pilot cannot tell which visible gate is next and fails at the first hairpin. With recall from 4 laps it completed 4 of 4 laps. Offline (P5.5), fusion could not beat recall because the logged flights repeated each other. Here, every closed-loop flight departs from memory, and the fusion design is what makes recall usable: detections correct recall when the drone is off the memorised line, and recall resolves which gate is next.
+
+**Speed (6-gate AI-GP course).** With perfect perception the guidance flies clean laps up to 13 m/s (15.7 s). This needed velocity-vector steering, so sideways momentum does not slide the drone into the frame. The vision + memory pilot is clean up to **9 m/s (19.95 s, against 19.37 s for perfect perception)** and fails at 10–11 m/s on the steep climb.
+
+Three fixes were needed to reach 9 m/s:
+- **course-relative recall**, because at speed the nose lags the direction of travel;
+- **asynchronous CPU recall**, because GPU recall stalled for up to 1 s when sharing the GPU with Gazebo's renderer under WSL;
+- **memory laps flown at race speed**.
+
+**Lessons and limitations.**
+- The failures were all about *which gate* and *when*, not corner accuracy: off-screen next gates, a farther gate seen through the current one, recall from a different line, and a far gate's height used as a prior. Each was fixed with a general rule, not per-map tuning.
+- tech20 is flown at 5 m/s. Above that, even perfect perception can enter a gate at an angle after a hairpin. Aiming along the gate's PnP normal (`--align`) was tried and made things worse, probably because of IPPE's normal-flip ambiguity at mid range. A racing-line planner that uses gate orientation is the natural next step.
+- Simplifications: Gazebo's appearance is far simpler than AI-GP's scanned environments; the referee supplies the active-gate index (as AI-GP did); memory labels come from simulator ground truth on recording laps; and PX4's internal velocity controller uses its own GPS-aided estimate. The pilot's perception uses only camera, gyro and attitude.
+- Each unseen map was flown once with the final code; more runs would tighten the generalization claim. All 104 runs (including development runs) are in [`data/gz_results/closed_loop_runs.csv`](data/gz_results/closed_loop_runs.csv).
 
 ## P5.7 How to reproduce
 
@@ -694,6 +740,22 @@ python code/scripts/memory_eval.py --split test # ablation (run once)
 
 `code/scripts/make_annotation_set.py` rebuilds the blind annotation sample and the browser-based labeling tool.
 
+**Closed loop (P5.6).** Requires PX4-Autopilot built for SITL (`make px4_sitl`) and Gazebo gz-sim ≥ 8; paths are set in [`sim/gz/env.sh`](sim/gz/env.sh). One simulation runs at a time.
+
+```bash
+python3 sim/gz/gen_course.py --n 20 --seed 7 --sharp-every 2 --profile technical --name tech20   # or any seed/profile
+(cd sim/gz && python3 make_world.py --course tech20.json --outdir .)
+# watch a lap live (Gazebo window + pilot view); modes: vision | fused | det | gt
+AIGP_COURSE=map_a  ./sim/demo_live.sh vision 1 7      # unseen map, no memory
+# course memory for the fused pilot: 4 ground-truth laps, then embed them
+for s in 1 2 3 4; do AIGP_COURSE=tech20 ./sim/run_trial.sh gt $s data/gz_runs/tech20_gt_seed$s --save-frames --v-cruise-random --steer vector; done
+AIGP_COURSE=tech20 python sim/build_gz_memory.py
+AIGP_COURSE=tech20 ./sim/demo_live.sh fused 1 5
+./sim/run_showcase.sh            # the P5.6 results table (background batch)
+python sim/summarize_results.py  # -> data/gz_results/closed_loop_runs.csv
+./sim/gz/stop_all.sh
+```
+
 ## P5.8 Model weights
 
 Not pushed to GitHub (EyePreserve pattern):
@@ -702,4 +764,4 @@ Not pushed to GitHub (EyePreserve pattern):
 
 ## P5.9 Use of generative AI (Part 5)
 
-Claude (Claude Code) wrote the Part 5 scripts (heatmap head, evaluation, annotation tool, figures), ran the experiments, found the filtered Part 4 validation sample and the `minAreaRect` size bias, and drafted this section, including the P5.5 extension (memory, EKF, camera-model fit, ablation) and the PX4/Gazebo setup. **My contributions:** I chose the confidence head as the improvement and decided to add hand-annotated ground truth to the test evaluation. I annotated all 138 test frames myself. I spotted that the Part 4 validation numbers came from the classical teacher, which started the investigation in P5.4(a–b). I agreed to keep τ fixed rather than re-tune it after seeing test results. I asked for the course memory, EKF and closed-loop work to complete the Part 1 architecture, chose PX4 + Gazebo as the replacement simulator, and approved reusing the UAV-ND team autopilot code with credit. I reviewed the numbers, figures and text before submission.
+Claude (Claude Code) wrote the Part 5 scripts (heatmap head, evaluation, annotation tool, figures), ran the experiments, found the filtered Part 4 validation sample and the `minAreaRect` size bias, and drafted this section, including the P5.5 extension (memory, EKF, camera-model fit, ablation) and the PX4/Gazebo setup. **My contributions:** I chose the confidence head as the improvement and decided to add hand-annotated ground truth to the test evaluation. I annotated all 138 test frames myself. I spotted that the Part 4 validation numbers came from the classical teacher, which started the investigation in P5.4(a–b). I agreed to keep τ fixed rather than re-tune it after seeing test results. I asked for the course memory, EKF and closed-loop work to complete the Part 1 architecture, chose PX4 + Gazebo as the replacement simulator, and approved reusing the UAV-ND team autopilot code with credit. For the closed-loop work (P5.6), Claude built the Gazebo course generator, the AI-GP-protocol bridge and referee, and the pilot, and ran and debugged the flights. I directed it: I watched the live runs and reported failures, asked for timed laps and higher speeds, and asked for the 20-gate course, the generalization test on new maps, and the compact technical map. I reviewed the numbers, figures and text before submission.
